@@ -1,8 +1,26 @@
 import json
 import os
+import sys
+
+# Disable transformers progress bars and set verbosity BEFORE importing
+os.environ['TRANSFORMERS_VERBOSITY'] = 'error'
+os.environ['TRANSFORMERS_NO_ADVISORY_WARNINGS'] = '1'
+
+# Force unbuffered output
+sys.stdout = os.fdopen(sys.stdout.fileno(), 'w', buffering=1)
+
+print("="*60, flush=True)
+print("GENERATE_DATASET.PY STARTING", flush=True)
+print("="*60, flush=True)
+
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.utils import logging as transformers_logging
 import random
+import time
+
+# Disable transformers logging to reduce noise
+transformers_logging.set_verbosity_error()
 
 def get_prompts():
     base_prompts = [
@@ -43,34 +61,40 @@ def get_prompts():
 def main():
     # We use SmolLM2-360M-Instruct as the teacher.
     model_id = "HuggingFaceTB/SmolLM2-360M-Instruct"
-    print(f"Loading teacher model {model_id} on MPS...")
+    print(f"Loading teacher model {model_id} on MPS...", flush=True)
     
     # Using float16 for standard Mac inference speed
     tokenizer = AutoTokenizer.from_pretrained(model_id)
+    print("Tokenizer loaded, loading model...", flush=True)
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
         device_map="mps",
         torch_dtype=torch.float16,
     )
     
+    print("Model loaded successfully. Generating prompt templates...", flush=True)
     prompts = get_prompts()
+    print(f"Generated {len(prompts)} prompts.", flush=True)
     
     os.makedirs("dataset", exist_ok=True)
     output_file = "dataset/train.jsonl"
     
+    print(f"Checking for existing dataset at {output_file}...", flush=True)
     # If the file exists and has 200 lines, skip generation
     if os.path.exists(output_file):
         with open(output_file, 'r') as f:
             lines = f.readlines()
         if len(lines) == 200:
-            print(f"Dataset already exists with 200 examples at {output_file}. Skipping generation.")
+            print(f"Dataset already exists with 200 examples at {output_file}. Skipping generation.", flush=True)
             return
 
-    print("Generating 200 synthetic examples. This will take some time...")
+    print("Generating 200 synthetic examples. This will take some time...", flush=True)
+    print("NOTE: First generation is slowest due to MPS initialization. Please be patient...", flush=True)
     
     with open(output_file, "w") as f:
         for i, prompt_text in enumerate(prompts):
-            print(f"[{i+1}/200] Generating response for: {prompt_text}")
+            gen_start = time.time()
+            print(f"[{i+1}/200] Generating response for: {prompt_text[:80]}...", flush=True)
             
             messages = [
                 {"role": "user", "content": prompt_text}
@@ -101,8 +125,11 @@ def main():
             
             f.write(json.dumps(data_dict) + "\n")
             f.flush()
+            
+            gen_time = time.time() - gen_start
+            print(f"    ✓ Completed in {gen_time:.1f}s", flush=True)
 
-    print(f"Dataset generation complete. Saved to {output_file}")
+    print(f"Dataset generation complete. Saved to {output_file}", flush=True)
 
 if __name__ == "__main__":
     main()
